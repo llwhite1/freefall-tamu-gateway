@@ -39,9 +39,13 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
             ConvertTo-Json -Compress
     }
     function Invoke-WebRequest { throw 'stopped before download' }
+    function Test-HostPython {
+        if ($args[2] -ne 'imports' -or -not (Test-Path -LiteralPath $args[3])) { throw 'expected staged client' }
+        $global:LASTEXITCODE = 0
+    }
     $expected = @{ success = 'stopped before download'; failure = 'cargo build failed'; throw = 'cannot start cargo' }
     try {
-        & .\clients\windows\packaging\build-msi.ps1 -PythonUrl offline -PythonSha256 ('0' * 64)
+        & .\clients\windows\packaging\build-msi.ps1 -HostPython Test-HostPython
     } catch {
         if ($_.Exception.Message -ne $expected[$env:CARGO_OUTCOME]) { throw }
         if ($observed -notlike '*--remap-path-prefix=*=freefall*--remap-path-prefix=*=cargo*') {
