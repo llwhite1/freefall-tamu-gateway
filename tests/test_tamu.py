@@ -50,6 +50,7 @@ def test_windows_portable_config(selected, monkeypatch):
     cfg = load_config(path, app_provider=selected)
     assert (cfg.provider, cfg.decider, cfg.stt, cfg.pointer) == (selected, "local", "off", "off")
     assert cfg.confirmations and not cfg.app_notes and not cfg.log_sessions
+    assert cfg.max_tokens == (2048 if selected == ORNITH else 600)
 
 
 @pytest.fixture
@@ -59,6 +60,23 @@ def config_path(tmp_path, monkeypatch):
     for name in ("TAMU_API_KEY", "FREEFALL_TAMU_BASE_URL", "FREEFALL_PROVIDER", "FREEFALL_STT"):
         monkeypatch.delenv(name, raising=False)
     return path
+
+
+def test_ornith_budget_follows_the_selected_planner(config_path, monkeypatch):
+    monkeypatch.delenv("FREEFALL_MAX_TOKENS", raising=False)
+    config_path.write_text(f'provider = "{ORNITH}"\n')
+    assert load_config(config_path).max_tokens == 2048
+    assert load_config(config_path, app_provider=GEMMA).max_tokens == 600
+    assert load_config(config_path, {"provider": "ollama:vision"}).max_tokens == 600
+
+
+def test_ornith_preserves_explicit_token_limits(config_path, monkeypatch):
+    monkeypatch.delenv("FREEFALL_MAX_TOKENS", raising=False)
+    config_path.write_text("max_tokens = 600\n")
+    assert load_config(config_path, app_provider=ORNITH).max_tokens == 600
+    monkeypatch.setenv("FREEFALL_MAX_TOKENS", "1024")
+    assert load_config(config_path, app_provider=ORNITH).max_tokens == 1024
+    assert load_config(config_path, {"max_tokens": 4096}, app_provider=ORNITH).max_tokens == 4096
 
 
 @pytest.mark.parametrize("selected,stale", [(GEMMA, ORNITH), (ORNITH, GEMMA), (ORNITH, "chatgpt:default")])

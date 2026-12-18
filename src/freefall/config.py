@@ -25,7 +25,8 @@ from urllib.parse import urlsplit
 TAMU_KEY_ENV = "TAMU_API_KEY"
 TAMU_BASE_URL = "https://gateway.api.tamu.ai/v1"
 TAMU_DEFAULT_MODEL = "google/gemma-4-31B-it"
-TAMU_MODELS = (TAMU_DEFAULT_MODEL, "ornith-ai/Ornith-1.5-397B")
+TAMU_ORNITH_MODEL = "ornith-ai/Ornith-1.5-397B"
+TAMU_MODELS = (TAMU_DEFAULT_MODEL, TAMU_ORNITH_MODEL)
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
@@ -683,6 +684,10 @@ def load_config(
 
     cfg.kept_local = keep_local(cfg)
     cfg.apply_tamu_profile()
+    # Ornith can spend all 600 tokens on reasoning before emitting a command.
+    # Apply the default after the app selects its model and respect explicit limits.
+    if cfg.provider == f"tamu:{TAMU_ORNITH_MODEL}" and "max_tokens" not in cfg.named:
+        cfg.max_tokens = 2048
     return cfg
 
 

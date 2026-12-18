@@ -66,7 +66,19 @@ The Mac app passes the gateway key to its own engine through the child process e
 | Gemma 4 31B (default) | `google/gemma-4-31B-it` |
 | Ornith 1.5 397B | `ornith-ai/Ornith-1.5-397B` |
 
+The default output limit per planning turn is 600 tokens for Gemma and 2,048 for Ornith. Ornith counts reasoning toward this limit and can run out before returning an action. A higher limit can increase time and token use. An explicit `max_tokens` in the active configuration takes precedence over the default.
+
 The gateway preset uses a 0–1000 coordinate grid, local safety checks, on-device transcription and the Mac system voice for spoken replies. Live microphone streaming and the separate pointer service are disabled in this mode. Both the desktop app and the Python provider use the fixed gateway address. The Python provider reads `TAMU_API_KEY` and accepts `tamu:google/gemma-4-31B-it` and `tamu:ornith-ai/Ornith-1.5-397B` as planner specifications.
+
+### Keeping a Windows task on this computer
+
+**Freefall-TAMU.exe always uses the remote gateway.** Private mode limits which windows Freefall shares. Dry-run prevents input. Both still send data to the selected planner. Keep sensitive material out of every window of the selected app.
+
+For local inference, use the generic `bin\freefall-windows.exe` client with a locally installed vision model and a server bound to loopback. The generic client defaults to a hosted planner. Start with a clean environment and profile to avoid inheriting settings or credentials for other services.
+
+1. Leave `FREEFALL_WINDOWS_TAMU_MODEL` unset. Select the local planner explicitly, for example `FREEFALL_PROVIDER=ollama:<installed-model>` and `FREEFALL_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`. Verify the server uses local weights and cannot forward requests to a cloud model. For Ollama, [disable cloud features](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+2. Set `FREEFALL_DECIDER=local`, `FREEFALL_STT=off`, `FREEFALL_POINTER=off`, `FREEFALL_APP_NOTES=false` and `FREEFALL_LOG_SESSIONS=false`. Keep Live off.
+3. Use `--private APP` with a dedicated app and start in `--mode dry-run`. Check the client reports a verified brain and no hosted services before sharing. Test with harmless data and outbound network access blocked before relying on offline operation.
 
 ## Troubleshooting and updates
 
