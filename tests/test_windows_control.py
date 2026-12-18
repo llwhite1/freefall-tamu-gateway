@@ -26,6 +26,7 @@ async def ask(port, payload):
         return json.loads(await reader.readline())
     finally:
         writer.close()
+        await writer.wait_closed()
 
 
 def test_control_port_needs_the_run_token_and_removes_its_endpoint(tmp_path):
@@ -48,6 +49,7 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
     async def run():
         async def handler(reader, writer):
             writer.close()
+            await writer.wait_closed()
 
         listener = await asyncio.start_server(handler, "127.0.0.1", 0)
         port = listener.sockets[0].getsockname()[1]
@@ -55,7 +57,10 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
         good.write_text(json.dumps({"port": port, "token": "tok-123"}), encoding="utf-8")
         reader, writer, token = await Bridge._open_windows(good)
         assert token == "tok-123"
+        # Wait for the server to accept and close before ending its event loop.
+        assert await asyncio.wait_for(reader.read(), 5) == b""
         writer.close()
+        await writer.wait_closed()
         for bad in ({"port": port}, {"port": "x", "token": "t"}, {"port": port, "token": 5}, []):
             (tmp_path / "bad.json").write_text(json.dumps(bad), encoding="utf-8")
             assert await Bridge._open_windows(tmp_path / "bad.json") is None, bad

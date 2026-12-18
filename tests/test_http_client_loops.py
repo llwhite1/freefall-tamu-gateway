@@ -90,9 +90,21 @@ def test_pooled_client_is_not_reused_across_event_loops():
         async def call():
             return await post_json(url, headers={}, payload={"q": 1})
 
-        assert asyncio.run(call()) == {"ok": True}
-        # A second asyncio.run() is a new loop: reusing the first client fails.
-        assert asyncio.run(call()) == {"ok": True}
+        # Keep the first client alive while entering a second event loop, then
+        # close both clients on their own loops before closing the transports.
+        with asyncio.Runner() as first, asyncio.Runner() as second:
+
+            async def pooled():
+                return client(_origin(url))
+
+            original = first.run(pooled())
+            try:
+                assert first.run(call()) == {"ok": True}
+                assert second.run(call()) == {"ok": True}
+                assert second.run(pooled()) is not original
+            finally:
+                second.run(aclose_all())
+                first.run(original.aclose())
     finally:
         server.shutdown()
         server.server_close()

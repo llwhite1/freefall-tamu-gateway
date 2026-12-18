@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import ssl
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -18,6 +19,15 @@ from freefall.server.session import LiveStartError, Session
 
 GEMMA = "tamu:google/gemma-4-31B-it"
 ORNITH = "tamu:ornith-ai/Ornith-1.5-397B"
+
+
+@contextmanager
+def _session(cfg, ws=None):
+    session = Session(cfg, ws=ws)
+    try:
+        yield session
+    finally:
+        asyncio.run(session.close())
 
 
 def test_windows_gateway_tls_is_verified_and_scoped(monkeypatch):
@@ -65,7 +75,9 @@ def test_app_model_and_recipients(config_path, monkeypatch, selected, stale):
     assert cli._ping_specs(cfg) == [selected]
     assert any("TAMU_API_KEY" in note for note in cli.serve_notes(cfg))
     ws = AsyncMock()
-    asyncio.run(Session(cfg, ws=ws).create({"mode": "dry-run", "modes": ["dry-run"]}))
+
+    with _session(cfg, ws) as session:
+        asyncio.run(session.create({"mode": "dry-run", "modes": ["dry-run"]}))
     events = [json.loads(call.args[0]) for call in ws.send.await_args_list]
     details = next(event["data"] for event in events if event["type"] == "session.created")
     assert details["provider"] == get_provider(selected, cfg).name == selected
@@ -92,8 +104,9 @@ def test_missing_key_and_health_report(config_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "other-fixture")
     cfg = load_config(config_path, app_provider=GEMMA)
     assert not cli._ping_specs(cfg)
-    with pytest.raises(MissingKey, match="No key for TAMU Gateway"):
-        Session(cfg).require_key(GEMMA)
+    with _session(cfg) as session:
+        with pytest.raises(MissingKey, match="No key for TAMU Gateway"):
+            session.require_key(GEMMA)
     report = cli.selected_key_report(cfg, "TAMU Gateway", False)
     assert all("TAMU_API_KEY" in line and "FAIL" in line for line in report)
     assert any("TAMU_API_KEY" in line for line in cli.doctor_fixes([], set(), set(), cfg))
@@ -143,7 +156,8 @@ def test_tamu_disables_external_pointer_and_live_even_when_speech_is_off(config_
     assert any("external pointer" in note for note in cfg.kept_local)
     assert cli.pointer_check(cfg)[0].startswith("off")
     assert "whisper:turbo" in cli.voice_check(cfg)[0]
-    session = Session(cfg, ws=AsyncMock())
-    with pytest.raises(LiveStartError, match="TAMU Gateway"):
-        asyncio.run(session.live_start())
-    assert session.live is None
+
+    with _session(cfg, AsyncMock()) as session:
+        with pytest.raises(LiveStartError, match="TAMU Gateway"):
+            asyncio.run(session.live_start())
+        assert session.live is None
