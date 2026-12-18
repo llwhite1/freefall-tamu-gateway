@@ -105,6 +105,10 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
     if OFFLINE.contains(&vendor.as_str()) {
         return None;
     }
+    if vendor == "tamu" {
+        // The model publisher in the id is not another recipient.
+        return Some("TAMU Gateway (gateway.api.tamu.ai)".into());
+    }
     if vendor == "structured" {
         return recipient(rest, base_url); // structured:<provider spec>
     }
@@ -237,6 +241,15 @@ mod tests {
             "hosted services the brain sends screen, text or audio to: Anthropic (planner); \
              OpenAI (safety check, speech-to-text)"
         );
+    }
+
+    #[test]
+    fn tamu_models_share_one_gateway_recipient() {
+        for spec in ["tamu:google/gemma-4-31B-it", "tamu:ornith-ai/Ornith-1.5-397B"] {
+            let c = created(spec, "local", "off", false);
+            assert_eq!(recipients(&c, &none), ["TAMU Gateway (gateway.api.tamu.ai)"]);
+            assert!(line(&c, &none).ends_with("TAMU Gateway (gateway.api.tamu.ai) (planner)"));
+        }
     }
 
     #[test]

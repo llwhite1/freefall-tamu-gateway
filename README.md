@@ -1,10 +1,10 @@
 # Freefall for the TAMU Gateway
 
-[**Set up the Mac app →**](TAMU.md) · [Original Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0)
+[**Mac setup**](TAMU.md#build-the-mac-app) · [**Windows x64 preview**](TAMU.md#windows-x64-preview) · [Original Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0)
 
-Choose **Use TAMU Gateway** during setup. Start with **Gemma 4 31B** or switch to **Ornith 1.5 397B** in Settings → Models. Each person supplies their own key through Freefall’s login Keychain integration. The gateway handles visual requests. Speech transcription and safety checks run on the Mac.
+Start with **Gemma 4 31B** or switch to **Ornith 1.5 397B**. Each person uses their own gateway access. The Mac app offers **Use TAMU Gateway** during setup and a model picker in Settings. The portable Windows preview has a model picker, typed requests, private app capture and Dry-run by default.
 
-**Build this branch from source.** The upstream download buttons below install the original app without the TAMU option. Review [what gets shared](TAMU.md#where-the-data-goes) before starting a session, including a dry run.
+Use this fork’s [setup instructions](TAMU.md). The upstream download buttons below install the original app without the TAMU option. Review [what gets shared](TAMU.md#where-the-data-goes) before starting a session, including a dry run.
 
 ---
 

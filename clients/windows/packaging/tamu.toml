@@ -1,0 +1,9 @@
+# Windows typed sessions use a dedicated profile. The launcher selects the
+# exact planner through --app-provider. Never put credentials in this file.
+provider = "tamu:google/gemma-4-31B-it"
+decider = "local"
+stt = "off"
+pointer = "off"
+confirmations = true
+app_notes = false
+log_sessions = false

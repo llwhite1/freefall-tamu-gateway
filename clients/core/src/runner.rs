@@ -202,7 +202,20 @@ pub fn run_with_output(
     client_name: &str,
     a: &Args,
     backends: Backends,
+    hooks: RunHooks,
+    output: impl FnMut(String),
+) -> Result<(), String> {
+    run_checked(client_name, a, backends, hooks, |_| Ok(()), output)
+}
+
+/// Like [`run_with_output`], with a chance to verify the session after the
+/// owner proof, before consent, capture, or sending the task text.
+pub fn run_checked(
+    client_name: &str,
+    a: &Args,
+    backends: Backends,
     mut hooks: RunHooks,
+    check: impl FnOnce(&crate::protocol::SessionCreated) -> Result<(), String>,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
     // Don't submit a task the client would abandon at once.
@@ -237,6 +250,7 @@ pub fn run_with_output(
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
+    check(&created)?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
         output("brain verified: it is the brain this launch started".into());
@@ -614,6 +628,27 @@ mod tests {
             "{out:?}"
         );
         assert!(asked.borrow().is_empty(), "nothing to consent to");
+    }
+
+    #[test]
+    fn a_rejected_session_never_reaches_consent_capture_or_the_task() {
+        let (url, brain) = stub_brain(anthropic_brain());
+        let a = parse_args(&s(&["--brain", &url, "--text", "hi"])).unwrap();
+        let (hooks, asked) = real_hooks(&consent_file("check"), &[Some("yes")]);
+        let err = run_checked(
+            "test",
+            &a,
+            fakes::backends(None).0,
+            hooks,
+            |_| Err("wrong provider".into()),
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, "wrong provider");
+        let got = brain.join().unwrap();
+        assert_eq!(got.frames, 0);
+        assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
+        assert!(asked.borrow().is_empty());
     }
 
     #[test]

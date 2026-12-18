@@ -2,18 +2,44 @@
 
 import asyncio
 import json
+import os
+import ssl
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from freefall import cli, first_model
 from freefall.config import Config, ConfigError, load_config
-from freefall.providers import get_provider
+from freefall.providers import _http, get_provider
 from freefall.server.dispatch import MissingKey
 from freefall.server.session import LiveStartError, Session
 
 GEMMA = "tamu:google/gemma-4-31B-it"
 ORNITH = "tamu:ornith-ai/Ornith-1.5-397B"
+
+
+def test_windows_gateway_tls_is_verified_and_scoped(monkeypatch):
+    monkeypatch.setattr(_http, "sys", SimpleNamespace(platform="win32"))
+    context = _http._tls_verification("https://gateway.api.tamu.ai/v1")
+    assert isinstance(context, ssl.SSLContext) and context.check_hostname
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert _http._tls_verification("https://gateway.api.tamu.ai.invalid/v1") is True
+    monkeypatch.setattr(_http, "sys", SimpleNamespace(platform="darwin"))
+    assert _http._tls_verification("https://gateway.api.tamu.ai/v1") is True
+
+
+@pytest.mark.parametrize("selected", [GEMMA, ORNITH])
+def test_windows_portable_config(selected, monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "clients/windows/packaging/tamu.toml"
+    for name in list(os.environ):
+        if name.startswith("FREEFALL_"):
+            monkeypatch.delenv(name)
+    assert load_config(path).provider == GEMMA
+    cfg = load_config(path, app_provider=selected)
+    assert (cfg.provider, cfg.decider, cfg.stt, cfg.pointer) == (selected, "local", "off", "off")
+    assert cfg.confirmations and not cfg.app_notes and not cfg.log_sessions
 
 
 @pytest.fixture

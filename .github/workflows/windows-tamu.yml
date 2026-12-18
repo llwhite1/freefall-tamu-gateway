@@ -1,0 +1,53 @@
+name: Windows TAMU preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [tamu-gateway]
+    paths:
+      - '.github/workflows/windows-tamu.yml'
+      - 'clients/**'
+      - 'scripts/brain-lock-windows.txt'
+      - 'scripts/dmg_brain.py'
+      - 'pyproject.toml'
+      - 'src/freefall/**'
+      - 'tests/test_tamu.py'
+      - 'TAMU.md'
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: "1.98.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Prepare pinned Rust
+        run: rustup toolchain install "1.98.1" --profile minimal --no-self-update
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Test TAMU provider with synthetic requests
+        run: python -m pytest -o addopts="" -q tests/test_tamu.py tests/test_providers.py -k tamu
+      - name: Test Windows client and shared core
+        shell: pwsh
+        run: |
+          $env:FREEFALL_PYTHON = (Get-Command python).Source
+          cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows -p freefall-client-core
+      - name: Build portable ZIP and check both model handshakes offline
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -TamuPortable -HostPython python
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Freefall-TAMU-Windows-x64
+          path: clients/windows/packaging/out/tamu/Freefall-TAMU-x64.zip*
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
+import sys
 from typing import Any, AsyncIterator
 
 import httpx
 
-from ..config import _is_loopback
+from ..config import TAMU_BASE_URL, _is_loopback
 from ..redact import redact_provider_text
 from .base import ProviderError, StreamTiming, parse_retry_after
 
@@ -45,6 +47,14 @@ def _origin(url: str) -> str:
     return f"{target.scheme}://{target.netloc.decode('ascii')}"
 
 
+def _tls_verification(base_url: str) -> ssl.SSLContext | bool:
+    # The Windows Cloudflare One client can use a certificate chain rooted
+    # in the workstation's trust store. Keep hostname and chain checks on.
+    if sys.platform == "win32" and base_url == TAMU_BASE_URL:
+        return ssl.create_default_context()
+    return True
+
+
 def client(base_url: str = "") -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
     loop = asyncio.get_running_loop()
@@ -52,6 +62,7 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     if entry is None or entry[0] is not loop or entry[1].is_closed:
         # Match doctor: a local model should not require NO_PROXY to be reachable.
         c = httpx.AsyncClient(
+            verify=_tls_verification(base_url),
             timeout=timeout_for(base_url),
             headers={"user-agent": USER_AGENT},
             trust_env=not _is_loopback(httpx.URL(base_url).host),

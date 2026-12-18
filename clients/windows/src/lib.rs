@@ -25,15 +25,18 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+mod tamu;
 pub mod uia;
 pub mod winlist;
 
 #[cfg(windows)]
 pub mod win;
 
+use freefall_client_core::backend::Backends;
 use freefall_client_core::consent::Gate;
 use freefall_client_core::fakes;
 use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+use tamu::Gateway;
 
 pub const CLIENT_NAME: &str = concat!(
     "freefall-windows/",
@@ -61,8 +64,9 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match runner::parse_args(&args) {
-        Ok(a) => a,
+    let parsed = runner::parse_args(&args).and_then(|a| Ok((Gateway::selected(&a)?, a)));
+    let (gateway, a) = match parsed {
+        Ok(pair) => pair,
         Err(e) => {
             eprintln!("{e}");
             return 2;
@@ -75,16 +79,19 @@ pub fn main() -> i32 {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
         runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print).map_err(explain)
     } else {
-        run_real(&a, print)
+        run_real(&a, gateway, print)
     };
     runner::exit_code(result)
 }
 
 /// A real run, with the bundled brain started first when none listens
 /// (public #1213), before anything is shared.
-fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
+fn run_real(a: &Args, gateway: Option<Gateway>, print: impl FnMut(String)) -> Result<(), String> {
     let exe = std::env::current_exe().unwrap_or_default();
-    let ensured = brain::ensure(&a.brain, &exe, brain::START_WAIT)?;
+    let ensured = match gateway {
+        Some(gateway) => gateway.start(&exe)?,
+        None => brain::ensure(&a.brain, &exe, brain::START_WAIT)?,
+    };
     let mut started = ensured.started;
     if let Some(b) = &started {
         for note in b.notes() {
@@ -106,9 +113,9 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
             owner_token,
             ..RunHooks::fake()
         };
-        runner::run_with_output(CLIENT_NAME, a, backends, hooks, print)
+        run_session(a, backends, hooks, gateway, print)
     } else {
-        real(a, owner_token, print)
+        real(a, owner_token, gateway, print)
     };
     match &mut started {
         // The brain this run started: if it died, its own output says why.
@@ -118,6 +125,23 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
         }),
         None => result.map_err(explain),
     }
+}
+
+fn run_session(
+    a: &Args,
+    backends: Backends,
+    hooks: RunHooks,
+    gateway: Option<Gateway>,
+    print: impl FnMut(String),
+) -> Result<(), String> {
+    runner::run_checked(
+        CLIENT_NAME,
+        a,
+        backends,
+        hooks,
+        |session| gateway.map_or(Ok(()), |g| g.verify(session)),
+        print,
+    )
 }
 
 /// "cannot reach the brain" alone does not say what to do: add how to start
@@ -131,7 +155,12 @@ pub fn explain(error: String) -> String {
 }
 
 #[cfg(windows)]
-fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
+fn real(
+    a: &Args,
+    owner_token: Option<String>,
+    gateway: Option<Gateway>,
+    output: impl FnMut(String),
+) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == freefall_client_core::protocol::Mode::Background)?;
@@ -145,11 +174,11 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
         owner_token,
     };
-    runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
+    run_session(a, backends, hooks, gateway, output)
 }
 
 #[cfg(not(windows))]
-fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<(), String> {
+fn real(a: &Args, owner_token: Option<String>, _: Option<Gateway>, _: impl FnMut(String)) -> Result<(), String> {
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
@@ -197,7 +226,7 @@ mod tests {
     fn real_backends_say_where_they_run() {
         #[cfg(not(windows))]
         assert!(
-            real(&runner::parse_args(&[]).unwrap(), None, |_| {})
+            real(&runner::parse_args(&[]).unwrap(), None, None, |_| {})
                 .unwrap_err()
                 .contains("Windows only")
         );

@@ -24,6 +24,9 @@
 
 .EXAMPLE
   pwsh clients/windows/packaging/build-msi.ps1 -HostPython python
+.EXAMPLE
+  pwsh clients/windows/packaging/build-msi.ps1 -TamuPortable -HostPython python
+  Build the TAMU Gateway ZIP, with a private, typed-task launcher, instead of the MSI.
 #>
 param(
   # python.org stopped Windows binaries for 3.13 after 3.13.17 (security-only
@@ -34,7 +37,8 @@ param(
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
   [string] $Version = "0.3.0",
-  [string] $WixVersion = "5.0.2"
+  [string] $WixVersion = "5.0.2",
+  [switch] $TamuPortable
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +47,7 @@ Set-StrictMode -Version Latest
 $Here = $PSScriptRoot
 $Root = (Resolve-Path -LiteralPath (Join-Path $Here "..\..\..")).Path
 $Out = Join-Path $Here "out"
+if ($TamuPortable) { $Out = Join-Path $Out "tamu" }
 $Stage = Join-Path $Out "stage"
 
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
@@ -59,7 +64,7 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") --target-dir (Join-Path $Root "clients\target") -p freefall-windows --bin freefall-windows
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
@@ -239,10 +244,20 @@ if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 # new program ships. Written with CRLF line ends: cmd can miss a `goto` label
 # in a file with LF only, whatever the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
-  $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
-  if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
-  [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
+if ($TamuPortable) {
+  # No generic full-display launcher or reuse of the user's existing brain.
+  $Compiler = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+  $Entry = Join-Path $Stage "Freefall-TAMU.exe"
+  & $Compiler /nologo /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$Entry" (Join-Path $Here "FreefallTamu.cs")
+  if ($LASTEXITCODE -ne 0) { throw "the TAMU launcher did not compile" }
+  Copy-Item -LiteralPath (Join-Path $Here "tamu.toml") -Destination $Stage
+  Copy-Item -LiteralPath (Join-Path $Root "TAMU.md") -Destination $Stage
+} else {
+  foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
+    $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
+    if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
+    [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
+  }
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
 # The installer's license page needs RTF: the LICENSE text, escaped, one
@@ -263,10 +278,11 @@ $Body = $LicenseText.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -r
 # home but not this machine.
 $Needles = @($Root, $Stage) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
 $CargoNeedles = @($CargoHome) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
+if (-not $TamuPortable) { $Entry = Join-Path $Stage "freefall-brain.cmd" }
 $Own = @(Get-ChildItem -LiteralPath (Join-Path $Stage "bin") -Recurse -File) +
   @(Get-ChildItem -LiteralPath $SitePackages -Directory | Where-Object { $_.Name -eq "freefall" -or $_.Name -like "freefall-*.dist-info" } |
     Get-ChildItem -Recurse -File) +
-  @(Get-Item -LiteralPath (Join-Path $Stage "freefall-brain.cmd"))
+  @(Get-Item -LiteralPath $Entry)
 if ($Own.Count -lt 3) { throw "the files to check for the cargo home were not found" }
 $Hits = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Select-String -SimpleMatch -Pattern $Needles -List) +
   @($Own | Select-String -SimpleMatch -Pattern $CargoNeedles -List)
@@ -282,6 +298,19 @@ $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $P
   Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne "Valid" })
 Write-Host "not signed ($($Unsigned.Count)):"
 $Unsigned | ForEach-Object { Write-Host "  $($_.FullName.Substring($Stage.Length + 1))" }
+
+if ($TamuPortable) {
+  Write-Host "4/4 TAMU Gateway portable preview (unsigned)"
+  $Zip = Join-Path $Out "Freefall-TAMU-x64.zip"
+  if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip }
+  [IO.Compression.ZipFile]::CreateFromDirectory($Stage, $Zip)
+  & $HostPython -I (Join-Path $Here "check_tamu.py") $Zip
+  if ($LASTEXITCODE -ne 0) { throw "TAMU portable checks failed" }
+  $Digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $Zip).Hash.ToLowerInvariant()
+  "$Digest  Freefall-TAMU-x64.zip" | Set-Content -LiteralPath "$Zip.sha256" -Encoding ascii
+  Write-Host "Checked $Zip (SHA256 $Digest)"
+  return
+}
 
 Write-Host "4/4 MSI (WiX $WixVersion)"
 # Keep each pin in its own directory so changing -WixVersion or building

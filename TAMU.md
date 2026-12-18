@@ -1,6 +1,6 @@
 # Using Freefall with the TAMU Gateway
 
-This independent fork adds **TAMU Gateway** to Freefall 0.3.0 for Apple silicon Macs. Each person uses their own gateway access. A ChatGPT sign-in, OpenAI API key and local Ollama installation are unnecessary for this setup.
+This independent fork adds **TAMU Gateway** to Freefall 0.3.0 for [Apple silicon Macs](#build-the-mac-app) and [Windows x64](#windows-x64-preview). Each person uses their own gateway access. A ChatGPT sign-in, OpenAI API key and local Ollama installation are unnecessary for this setup.
 
 ## Before you start
 
@@ -21,7 +21,7 @@ open app/build/Freefall.app
 
 With GitHub Desktop, clone this repository, select **tamu-gateway**, open the repository in Terminal and run the last two lines. The upstream installer and DMG install stock Freefall. Use the app built in this folder for the gateway option.
 
-## Connect
+## Connect on Mac
 
 1. Open Calculator and display a sample number. Choose **Use TAMU Gateway** on the model setup screen. For an existing installation, open **Settings → Models → Provider and model** and select **TAMU Gateway**.
 2. Keep **Gemma 4 31B** or select **Ornith 1.5 397B**. Paste your own gateway API key in the secure field. During setup, **Check and save** checks access to the gateway model list and stores the key in your login Keychain. In Settings, confirm that **TAMU_API_KEY** appears under **API keys**, paste your key and click **Save**. Never put a key in the checkout, issues, screenshots or command history.
@@ -31,7 +31,33 @@ With GitHub Desktop, clone this repository, select **tamu-gateway**, open the re
 
 To switch, finish the current task and use **Settings → Models → Provider and model**. Gemma is the initial selection. Changing the model restarts the engine and the app remembers the selection. Press **Escape** twice to stop an active task. Dry-run plans actions without posting input. Background and Drive can perform real actions.
 
+## Windows x64 preview
+
+**Get the portable build.** Sign in to GitHub, open [Windows TAMU preview](https://github.com/llwhite1/freefall-tamu-gateway/actions/workflows/windows-tamu.yml), select a successful run on `tamu-gateway` and download **Freefall-TAMU-Windows-x64** under Artifacts. Extract the download, then extract **Freefall-TAMU-x64.zip** to a short, user-owned folder. Keep the whole folder together. The preview is unsigned. If Windows blocks it, stop and check with your IT team. The upstream MSI has a different launcher.
+
+1. Connect to Cloudflare One and open Calculator. Put a sample number on its display and leave it visible.
+2. Open **Freefall-TAMU.exe**. Enter your gateway key in the masked field if it is empty. The launcher can also use an existing `TAMU_API_KEY` or `TAMUS_AI_FRAMEWORK_API_KEY` in its environment, in that order. It does not save keys to disk.
+3. Keep **Gemma 4 31B**, **CalculatorApp** and **Dry-run**. Use the sample request and click **Start dry-run**. Read the console prompt and approve only if you agree to the sharing described. Windows remembers consent for the recipient. The result appears in the launcher.
+4. To try **Ornith 1.5 397B**, change **Model** after the task ends and repeat. Reopening the launcher selects Gemma again. For another target, enter the app's executable name. All windows belonging to the selected process may be shared. Use a dedicated app with sample data.
+
+The preview accepts typed requests. Each task starts its own local engine, checks its identity and selected model before capture, and stops the engine when the task ends. The safety checker runs locally. Speech, app notes and the external pointer are off. **Background** can act on the target and resets after the run. Some Windows apps ignore background input. **Press Escape twice** to stop, or close the task console if an elevated window has keyboard focus.
+
+### Build the Windows ZIP from source
+
+Use PowerShell 7, Git, x64 Python 3.13 with pip and venv, Rust 1.98.1 with the MSVC build tools, and the .NET Framework 4.x C# compiler. Run from a short checkout path. Use a fresh PowerShell process for the build.
+
+```powershell
+git clone --branch tamu-gateway https://github.com/llwhite1/freefall-tamu-gateway.git
+Set-Location freefall-tamu-gateway
+$python = py -3.13 -c "import sys; print(sys.executable)"
+pwsh -NoProfile -File clients/windows/packaging/build-msi.ps1 -TamuPortable -HostPython $python
+```
+
+The build extracts and tests the archive using a dummy key. It verifies both model selections through the bundled engine with no task, capture or inference. The ZIP and its SHA-256 file are in `clients\windows\packaging\out\tamu`. To update, extract a new build into a fresh folder. The portable version leaves the existing MSI and system PATH alone.
+
 ## Where the data goes
+
+On Windows the launcher passes the key through the child environment and the typed request through the local client command line. Avoid sensitive requests and never share process dumps. The gateway receives the request, app imagery and relevant accessibility text even in Dry-run. The local engine verifies HTTPS using Windows trusted certificates.
 
 The Mac app passes the gateway key to its own engine through the child process environment. Avoid sharing process environment dumps. The key check uses `GET https://gateway.api.tamu.ai/v1/models`. The planner sends screenshots, request text, speech transcripts, relevant app text, and enabled memory or app notes to `https://gateway.api.tamu.ai/v1/chat/completions`. Dry-run still sends requests. Check what you are sharing before starting.
 
@@ -50,4 +76,4 @@ The gateway preset uses a 0–1000 coordinate grid, local safety checks, on-devi
 - **Updating**. The built-in updater follows upstream releases and can replace this fork. Leave automatic updates off for this build. To update, quit the app, run `git pull --ff-only` on this branch, rebuild with `make app-adhoc` and reopen it. An ad hoc rebuild can prompt for Mac permissions again.
 - **Going back**. Select another provider in Settings or quit and reopen your previous Freefall build. For another source installation, restore its saved `brain.json` or rebuild from its folder.
 
-This is a community fork of [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0). It has no official university endorsement. The native gateway setup described here targets macOS. The upstream Windows and Linux previews have separate interfaces.
+This is a community fork of [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0). It has no official university endorsement.

@@ -1,5 +1,8 @@
 # Freefall for Windows
 
+For the **TAMU Gateway** model picker, use the [portable Windows preview](../../TAMU.md#windows-x64-preview).
+It starts with Gemma, a private app and Dry-run. The general CLI and MSI described below have different defaults.
+
 The Windows client: the shared Rust core (`../core`) plus real Windows
 backends. One binary, `freefall-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.
