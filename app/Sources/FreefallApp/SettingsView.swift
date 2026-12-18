@@ -179,13 +179,24 @@ struct SettingsView: View {
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+                    }.labelsHidden().frame(width: 140).accessibilityLabel("Provider")
+                    if state.usesTAMUGateway {
+                        Picker("Model", selection: Binding(get: { state.model }, set: state.chooseGatewayModel)) {
+                            ForEach(TAMUGateway.models, id: \.value) { item in Text(item.title).tag(item.value) }
+                        }.labelsHidden().frame(width: 145)
+                    } else {
+                        TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                            .onSubmit { state.brainSettingsChanged() }
+                    }
                 }
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
+            if state.usesTAMUGateway {
+                Text("Screenshots and request text go to \(TAMUGateway.host). Add your TAMU_API_KEY in Models. For speech, install Whisper Turbo in Voice.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            } else {
+                ModelPicksNote(provider: state.provider, model: state.model)
+                ChatGPTPlanRow(state: state)
+            }
         }
     }
 
@@ -214,6 +225,10 @@ struct SettingsView: View {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
                 }
+                .disabled(state.usesTAMUGateway)
+                .onChange(of: state.provider, initial: true) { _, name in
+                    keyAccount = BrainLaunch.provider(named: name).keyAccount ?? "OPENAI_API_KEY"
+                }
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
                 }
@@ -232,7 +247,9 @@ struct SettingsView: View {
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text(keyAccount == TAMUGateway.account
+                     ? "Freefall stores the TAMU key in your login Keychain. Only the app’s local brain receives it to authenticate with \(TAMUGateway.host)."
+                     : "Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -255,7 +272,9 @@ struct SettingsView: View {
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
                 Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
+                     ? (state.usesTAMUGateway
+                        ? "The gateway receives the active display, app text and your requests. Speech is transcribed on this Mac."
+                        : "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using.")
                      : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
@@ -364,19 +383,23 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text(state.usesTAMUGateway
+                     ? "Hold the talk keys to use the microphone. Live is off for TAMU Gateway."
+                     : "The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
-                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                        if let m = LocalSpeechModel.named(state.speechModel) {
-                            // The model wins over this switch, so off here does not mean Live can start.
-                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
+                if !state.usesTAMUGateway {
+                    Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Voice stays on this Mac")
+                            Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
                                 .font(T.callout).foregroundStyle(P.ink2)
+                            if let m = LocalSpeechModel.named(state.speechModel) {
+                                // The model wins over this switch, so off here does not mean Live can start.
+                                Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
+                                    .font(T.callout).foregroundStyle(P.ink2)
+                            }
                         }
                     }
                 }
@@ -398,21 +421,25 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
-                }
-                .disabled(!state.voiceOn)
-                .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                if !state.usesTAMUGateway {
+                    Picker("Voice engine", selection: $state.voiceEngine) {
+                        Text("On this Mac").tag(SpeechSettings.Engine.system)
+                        Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
                     }
+                    .disabled(!state.voiceOn)
+                    .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
                 }
-                .disabled(!state.voiceOn)
+                if !state.usesTAMUGateway || state.voiceEngine == .system {
+                    Picker("Voice", selection: $state.voiceName) {
+                        Text("Default").tag("")
+                        if state.voiceEngine == .system {
+                            ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        } else {
+                            ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                        }
+                    }
+                    .disabled(!state.voiceOn)
+                }
                 HStack {
                     Text("Rate").accessibilityHidden(true)
                     Spacer()
@@ -427,7 +454,7 @@ struct SettingsView: View {
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
                 }
                 .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
+                Text(state.speechSettings.engine == .system
                      ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."

@@ -154,6 +154,27 @@ final class AppState: ObservableObject {
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String {
         didSet {
+            if (oldValue == TAMUGateway.name) != usesTAMUGateway {
+                // Do not carry a live microphone, cached routing, or a queued
+                // request across the boundary between TAMU and another provider.
+                connectionAttempt = UUID()
+                reconnectWork?.cancel()
+                reconnectAttempt = 0
+                cancelFirstLook("Stopped because the provider changed.")
+                needsDisclosure = false
+                wantsLive = false
+                endLive(notify: true)
+                session?.close()
+                session = nil
+                stopListening()
+                testVoice?.stop()
+                pendingText.removeAll()
+                status = .off
+                brainReportsVoiceLocal = nil
+                brainReportsSpecs = []
+                brainReportsDecider = nil
+                applyGatewayDefaults()
+            }
             defaults.set(provider, forKey: "provider")
             if !pickingFirstModel { providerPickedForMe = false }  // the user chose: never picked again
         }
@@ -264,10 +285,12 @@ final class AppState: ObservableObject {
 
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
-    var liveVoice: Bool { voiceOn && !quietSessions }
+    var liveVoice: Bool { voiceOn && !quietSessions && !usesTAMUGateway }
 
     var speechSettings: SpeechSettings {
-        SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
+        let engine: SpeechSettings.Engine = usesTAMUGateway ? .system : voiceEngine
+        return SpeechSettings(enabled: voiceOn, engine: engine,
+                              voice: voiceName.isEmpty || engine != voiceEngine ? nil : voiceName, rate: voiceRate)
     }
 
     /// The running session keeps its engine; swap it for the new settings.
@@ -533,6 +556,15 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        applyGatewayDefaults()  // restoring a provider does not trigger didSet
+    }
+
+    /// Apply each first-use default independently. Keep explicit choices, including
+    /// Whole screen and Background, across model changes and relaunches.
+    private func applyGatewayDefaults() {
+        guard usesTAMUGateway else { return }
+        if defaults.object(forKey: "mode") == nil { mode = .dryRun }
+        if defaults.object(forKey: "captureMode") == nil { captureMode = .app }
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -546,11 +578,16 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
-    /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    /// The voice is set to stay on this Mac: the Whisper server or a speech
-    /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
-    var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var usesTAMUGateway: Bool { provider == TAMUGateway.name }
+    /// The gateway never borrows a cloud voice preference from another provider.
+    /// Keep an explicit on-device model and otherwise use Whisper Turbo.
+    var effectiveSpeechModel: String { usesTAMUGateway && speechModel.isEmpty ? TAMUGateway.speech : speechModel }
+    /// Local speech disables Live, which would stream the microphone to a cloud model.
+    var voiceKeptLocal: Bool { voiceLocal || !effectiveSpeechModel.isEmpty }
+    var brainArguments: [String] {
+        let args = BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: effectiveSpeechModel).serveArguments
+        return usesTAMUGateway ? args + ["--decider", "local"] : args
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -581,7 +618,7 @@ final class AppState: ObservableObject {
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                              openAIKey: !usesTAMUGateway && KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
@@ -598,6 +635,7 @@ final class AppState: ObservableObject {
     /// brain the app starts will read (environment, then its config file).
     var deciderSpec: String? {
         if let reported = brainReportsDecider { return reported }
+        if usesTAMUGateway { return "local" }
         return Disclosure.deciderSpec(env: ProcessInfo.processInfo.environment, configText: brainConfigText)
     }
 
@@ -619,7 +657,13 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        // The gateway requires a verified, app-owned brain with local speech.
+        if usesTAMUGateway {
+            let scope = captureMode == .app ? "screenshots and text from the app you choose" : "screenshots of your whole display and app text"
+            let notice = "Freefall sends \(scope), typed requests and speech transcripts to \(Disclosure.list(shownRecipients)). Audio stays on this Mac."
+            return companion.memoryEnabled ? notice + " " + Disclosure.memorySent : notice
+        }
+        return Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -632,7 +676,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive, voiceLocal: usesTAMUGateway || voiceStaysLocal)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
@@ -749,7 +793,8 @@ final class AppState: ObservableObject {
         // Nothing is captured or sent before the user accepted the disclosure.
         // The first look is the one exception: it captures nothing, its brain
         // runs the Demo model with no keys on this Mac (OnboardingFlow.firstLookAllowed).
-        guard disclosureAccepted || firstLook else {
+        let needsApp = usesTAMUGateway && captureMode == .app && sharedApp == nil
+        guard firstLook || (disclosureAccepted && !needsApp) else {
             status = .off
             needsDisclosure = true
             showDisclosure()
@@ -771,6 +816,14 @@ final class AppState: ObservableObject {
         }
         status = .connecting
         guard autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil else {
+            if usesTAMUGateway {
+                let why = "TAMU Gateway needs a local brain. In Settings > Models, use the default brain URL and turn on Start the brain automatically."
+                brainNote = why
+                status = .unreachable(why)
+                failPending(why)
+                showProblem(why)
+                return
+            }
             brainNote = brain.running ? nil : externalBrainNote  // keys are never pushed to a brain we did not start
             openSession(at: url)
             return
@@ -876,6 +929,12 @@ final class AppState: ObservableObject {
         applyBrainSettings()
     }
 
+    func chooseGatewayModel(_ id: String) {
+        guard usesTAMUGateway, model != id, TAMUGateway.models.contains(where: { $0.value == id }) else { return }
+        model = id
+        applyBrainSettings()
+    }
+
     func failPending(_ why: String) {
         pendingText.removeAll()
         if firstLook {
@@ -911,6 +970,7 @@ final class AppState: ObservableObject {
         } else {
             cfg.brainURL = url
         }
+        if usesTAMUGateway && !firstLook { cfg.gatewayProvider = providerSpec }
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.captureMode = captureMode
@@ -1305,7 +1365,7 @@ final class AppState: ObservableObject {
         // this Mac (the brain refuses it too), before asking for any consent.
         if voiceKeptLocal || voiceStaysLocal {
             wantsLive = false
-            notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
+            notify(.liveRefused(model: LocalSpeechModel.named(effectiveSpeechModel), whisperServer: voiceLocal && !usesTAMUGateway), state: .error)
             return
         }
         // The Live model's company must be in what the user accepted; if it

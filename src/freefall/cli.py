@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__, app_status
-from .config import Config, ConfigError, load_config, split_spec
+from .config import TAMU_DEFAULT_MODEL, TAMU_KEY_ENV, Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -25,6 +25,7 @@ DEFAULT_PING_MODELS = {
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
     "deepseek": "deepseek:deepseek-flash",
+    "tamu": f"tamu:{TAMU_DEFAULT_MODEL}",
 }
 
 
@@ -279,6 +280,8 @@ def _ping_specs(cfg: Config) -> list[str]:
 
     # Match adapters, not keys: Gemini Live shares a key with the text adapter.
     selected, _ = split_spec(cfg.provider)
+    if selected == "tamu":
+        return [cfg.provider] if cfg.api_key("tamu") else []
     return [
         cfg.provider if VENDORS.get(selected) == VENDORS[vendor] else default
         for vendor, default in DEFAULT_PING_MODELS.items()
@@ -383,6 +386,7 @@ KEY_ENV_FOR = {
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
+    "tamu": TAMU_KEY_ENV,
     "vercel": "AI_GATEWAY_API_KEY",
 }
 
@@ -396,6 +400,7 @@ APP_PROVIDERS = {
     "anthropic": "anthropic",
     "gemini": "gemini",
     "deepseek": "deepseek",
+    "tamu gateway": "tamu",
     "vercel": "vercel",
     "vercel ai gateway": "vercel",
     "local": "ollama",
@@ -569,7 +574,9 @@ def _model_fixes(
 ) -> None:
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up)
-    if not usable and sys.platform == "win32":
+    if vendor == "tamu" and not cfg.api_key("tamu"):
+        fixes.append(f"The configured model {cfg.provider} needs TAMU_API_KEY. Set it in your environment.")
+    elif not usable and sys.platform == "win32":
         fixes.append(
             "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
             "For an offline demo run freefall run --provider fake:demo --text hi"
@@ -636,6 +643,8 @@ def doctor_notes(cfg: Config) -> list[str]:
 
 def pointer_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     """(status line, fix or None) for the pointer lane. Sends no frames."""
+    if split_spec(cfg.provider)[0] == "tamu":
+        return "off (the TAMU Gateway does not share frames with a separate pointer service)", None
     if not cfg.pointer or cfg.pointer.strip().lower() in ("off", "none"):
         return "off (optional: FREEFALL_POINTER=dexter and FREEFALL_DEXTER_URL=ws://host:port/ws)", None
     from .point import PointerError, pointer_url
@@ -675,6 +684,8 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     if vendor == "fake":
         return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
     if vendor == "off":
+        if split_spec(cfg.provider)[0] == "tamu":
+            return "off (type a request or enable on-device speech with --stt whisper:turbo)", None
         # Not a problem to fix: typing works, and no audio goes anywhere.
         return (
             "off (your model runs on this computer; pick a speech model here with --stt parakeet:v3 "
@@ -796,6 +807,7 @@ def cmd_doctor(args) -> int:
         "gemini",
         "openrouter",
         "deepseek",
+        "tamu",
         "vercel",
         "openai-compatible",
         "typesafe",
@@ -1134,6 +1146,8 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
     if split_spec(cfg.stt)[0] == "off":
         # public #1220: refuse before recording anything.
+        if split_spec(cfg.provider)[0] == "tamu":
+            raise SystemExit("Speech is off. Type a request or enable on-device speech with --stt whisper:turbo.")
         raise SystemExit(
             f"speech-to-text: your model {cfg.provider} runs on this computer, so voice is not sent to a hosted "
             "service. Pass --stt with a speech model on this computer (parakeet:v3) or the hosted one you want."
@@ -1553,7 +1567,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--app-provider",
         metavar="SPEC",
-        help="the app's model choice: used unless the config file or the environment sets provider",
+        help="the app's service choice (and exact model for TAMU Gateway)",
     )
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")

@@ -8,6 +8,7 @@ public enum Disclosure {
     /// nothing leaves the Mac (a local model, the scripted Demo).
     public static func company(vendor: String) -> String? {
         switch vendor.lowercased() {
+        case TAMUGateway.vendor: return TAMUGateway.recipient
         case "openrouter": return "OpenRouter"
         case "openai", "openai-responses", "openai-realtime", "realtime": return "OpenAI"
         case "openai-decisions", "decisions": return "OpenAI"  // the safety check's Decisions API
@@ -49,6 +50,7 @@ public enum Disclosure {
     /// that passes the request on, "OpenRouter (Google model)".
     public static func plannerName(provider: String, model: String?) -> String? {
         guard let company = company(vendor: BrainLaunch.provider(named: provider).vendor) else { return nil }
+        if company == TAMUGateway.recipient { return company }
         guard let model, let routed = modelCompany(model), routed != company else { return company }
         return "\(company) (\(routed) model)"
     }
@@ -85,6 +87,7 @@ public enum Disclosure {
         if vendor == "jev" || vendor == "typesafe", rest.lowercased().hasPrefix("openrouter:") { return "OpenRouter" }
         if let label = selfHosted[vendor] { return remoteServer(baseURL: baseURL(vendor), label: label) }
         guard let company = company(vendor: vendor) else { return vendor }
+        if vendor == TAMUGateway.vendor { return company }
         if let routed = modelCompany(rest), routed != company { return "\(company) (\(routed) model)" }
         return company
     }
@@ -113,11 +116,12 @@ public enum Disclosure {
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
-        if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
+        let gateway = BrainLaunch.provider(named: provider).vendor == TAMUGateway.vendor
+        if !gateway, !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
             add(company(vendor: String(vendor)))
         }
         add(deciderCompany(decider))
-        if openAIKey { add("OpenAI") }
+        if !gateway && openAIKey { add("OpenAI") }
         brainSpecs.forEach { add(recipient(spec: $0, baseURL: baseURL)) }
         return out
     }
@@ -206,6 +210,7 @@ public enum Disclosure {
     /// `<vendor>` under `[base_urls]` (or `base_urls.<vendor>`) in the config
     /// file. nil when neither is set (the brain's default).
     public static func baseURL(vendor: String, env: [String: String], configText: String?) -> String? {
+        if vendor == TAMUGateway.vendor { return TAMUGateway.baseURL }
         let name = "FREEFALL_\(vendor.uppercased().replacingOccurrences(of: "-", with: "_"))_BASE_URL"
         if let v = env[name], !v.isEmpty { return v }
         return configValue(section: "base_urls", key: vendor, configText: configText)

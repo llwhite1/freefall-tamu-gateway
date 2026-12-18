@@ -13,6 +13,7 @@ enum KeyCheckPhase: Equatable {
 /// checked before it is saved, or Ollama on this Mac), then the Demo model.
 extension OnboardingView {
     static let manualProviders: [(value: String, title: String)] = [
+        (TAMUGateway.name, "TAMU"),
         ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
         ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
     ]
@@ -28,7 +29,7 @@ extension OnboardingView {
     /// with no key and a signed-in account keeps it folded: the account comes first.
     var showManual: Bool {
         let manual = Self.manualProviders.contains { $0.value == state.provider }
-        return manualOpen ?? (signedInCLIs.isEmpty && !checkingAccounts || manual && hasKey)
+        return manualOpen ?? (state.usesTAMUGateway || signedInCLIs.isEmpty && !checkingAccounts || manual && hasKey)
     }
 
     /// Who receives data with this provider, from the same rule as the
@@ -36,7 +37,7 @@ extension OnboardingView {
     func dataLine(_ provider: String) -> String {
         let model = provider == state.provider ? state.model : ModelChoice.preselectedModel(provider: provider)
         let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
-                                      openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
+                                      openAIKey: provider != TAMUGateway.name && state.keyIsSaved("OPENAI_API_KEY"),
                                       localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
@@ -90,9 +91,23 @@ extension OnboardingView {
 
     @ViewBuilder var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            firstLookSection
+            if state.usesTAMUGateway {
+                manualSection
+            } else {
+                HStack(spacing: 12) {
+                    Button("Use TAMU Gateway") {
+                        pick(TAMUGateway.name)
+                        manualOpen = true
+                    }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Use TAMU Gateway", hint: "Choose Gemma or Ornith and enter a TAMU Gateway API key")
+                    Text("Gemma or Ornith via \(TAMUGateway.host)")
+                        .font(.callout).foregroundStyle(OB.ink2)
+                }
+            }
+            if !state.usesTAMUGateway { firstLookSection }
             signedInSection
-            manualSection
+            if !state.usesTAMUGateway { manualSection }
             if state.provider == "Demo" {
                 HStack(spacing: 10) {
                     OBStatusTag(on: true, onText: "Demo model")
@@ -230,11 +245,16 @@ extension OnboardingView {
                         } else {
                             keyRow
                         }
-                        modelRow
-                        ModelPicksNote(provider: state.provider, model: state.model)
+                        if state.usesTAMUGateway {
+                            OBSegments(label: "Model", options: TAMUGateway.models,
+                                       selection: Binding(get: { state.model }, set: state.chooseGatewayModel))
+                        } else {
+                            modelRow
+                            ModelPicksNote(provider: state.provider, model: state.model)
+                        }
                         Text(dataLine(state.provider)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
                     }
-                    if !state.chatgptSignIn.usable, state.chatgptSignIn != .unchecked, state.chatgptSignIn != .missing {
+                    if !state.usesTAMUGateway, !state.chatgptSignIn.usable, state.chatgptSignIn != .unchecked, state.chatgptSignIn != .missing {
                         Label("ChatGPT plan: \(state.chatgptSignIn.summary)", systemImage: "info.circle")
                             .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                     }
@@ -289,7 +309,9 @@ extension OnboardingView {
                 Label("Could not save to Keychain. Try again.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(OB.ink)
             }
-            Text("Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain.")
+            Text(state.usesTAMUGateway
+                 ? "Check and save sends the key to \(TAMUGateway.host) for verification. Your login Keychain stores it as \(account)."
+                 : "Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain.")
                 .font(.callout).foregroundStyle(OB.ink2)
         }
     }
@@ -340,7 +362,16 @@ extension OnboardingView {
     static func send(_ request: URLRequest) async -> Int? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        guard let (_, response) = try? await session.data(for: request) else { return nil }
+        let delegate = request.url?.host == TAMUGateway.host ? GatewayKeyCheckDelegate() : nil
+        guard let (_, response) = try? await session.data(for: request, delegate: delegate) else { return nil }
         return (response as? HTTPURLResponse)?.statusCode
+    }
+}
+
+/// Never follow a redirect with a TAMU credential, even to another HTTPS server.
+final class GatewayKeyCheckDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

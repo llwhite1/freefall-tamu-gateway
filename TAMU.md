@@ -1,0 +1,53 @@
+# Using Freefall with the TAMU Gateway
+
+This independent fork adds **TAMU Gateway** to Freefall 0.3.0 for Apple silicon Macs. Each person uses their own gateway access. A ChatGPT sign-in, OpenAI API key and local Ollama installation are unnecessary for this setup.
+
+## Before you start
+
+Connect through **Cloudflare One** using your university sign-in. Follow the [Texas A&M System gateway setup guide](https://docs.tamus.ai/api-services/gateway/) for your campus and use the value it specifies for the API key field. Never enter your university password or a browser session token in Freefall.
+
+## Build the Mac app
+
+Use macOS 14 or newer, Apple Command Line Tools with Swift 6, and Python 3.12 or 3.13 for local speech. If you need the Command Line Tools, run `xcode-select --install` and finish the macOS installer first. If you use `uv` without a local Python 3.12 or 3.13 installation, run `uv venv --python 3.13 .venv` in the fresh checkout before `make app-adhoc`.
+
+The build keeps its virtual environment and app inside the checkout. Leave the folder in place afterwards. It records the engine path in `~/Library/Application Support/Freefall/brain.json`. If you have another build, quit Freefall and back up that file if it exists. Freefall builds share app settings, history and Keychain entries on this Mac.
+
+```sh
+git clone --branch tamu-gateway https://github.com/llwhite1/freefall-tamu-gateway.git
+cd freefall-tamu-gateway
+make app-adhoc
+open app/build/Freefall.app
+```
+
+With GitHub Desktop, clone this repository, select **tamu-gateway**, open the repository in Terminal and run the last two lines. The upstream installer and DMG install stock Freefall. Use the app built in this folder for the gateway option.
+
+## Connect
+
+1. Open Calculator and display a sample number. Choose **Use TAMU Gateway** on the model setup screen. For an existing installation, open **Settings → Models → Provider and model** and select **TAMU Gateway**.
+2. Keep **Gemma 4 31B** or select **Ornith 1.5 397B**. Paste your own gateway API key in the secure field. During setup, **Check and save** checks access to the gateway model list and stores the key in your login Keychain. In Settings, confirm that **TAMU_API_KEY** appears under **API keys**, paste your key and click **Save**. Never put a key in the checkout, issues, screenshots or command history.
+3. Keep **Start the brain automatically** enabled and leave the Brain address at `ws://127.0.0.1:8765/v1/session`. On the disclosure page, select **Private mode** and choose **Calculator**. Read the disclosure and review the macOS permission requests. The app needs to verify its own local engine before capture starts.
+4. Keep **Dry-run** selected on the Practice page. A first-time TAMU setup defaults to Private mode and Dry-run. Existing choices persist, so check **Settings → Privacy** and **Settings → General** if you already use Freefall. Keep Calculator visible and type “What number does Calculator display?” Use content appropriate for the remote gateway. Private mode can include more than one window of the selected app.
+5. For optional voice input, open **Settings → Voice**, download **Whisper Turbo** and hold **Control + Space** to speak. You can type without downloading speech weights.
+
+To switch, finish the current task and use **Settings → Models → Provider and model**. Gemma is the initial selection. Changing the model restarts the engine and the app remembers the selection. Press **Escape** twice to stop an active task. Dry-run plans actions without posting input. Background and Drive can perform real actions.
+
+## Where the data goes
+
+The Mac app passes the gateway key to its own engine through the child process environment. Avoid sharing process environment dumps. The key check uses `GET https://gateway.api.tamu.ai/v1/models`. The planner sends screenshots, request text, speech transcripts, relevant app text, and enabled memory or app notes to `https://gateway.api.tamu.ai/v1/chat/completions`. Dry-run still sends requests. Check what you are sharing before starting.
+
+| Choice | Gateway model ID |
+| --- | --- |
+| Gemma 4 31B (default) | `google/gemma-4-31B-it` |
+| Ornith 1.5 397B | `ornith-ai/Ornith-1.5-397B` |
+
+The gateway preset uses a 0–1000 coordinate grid, local safety checks, on-device transcription and the Mac system voice for spoken replies. Live microphone streaming and the separate pointer service are disabled in this mode. Both the desktop app and the Python provider use the fixed gateway address. The Python provider reads `TAMU_API_KEY` and accepts `tamu:google/gemma-4-31B-it` and `tamu:ornith-ai/Ornith-1.5-397B` as planner specifications.
+
+## Troubleshooting and updates
+
+- **Missing provider**. Quit all copies of Freefall, check that the branch is `tamu-gateway`, then launch the app inside this checkout. Keep the built app and engine from the same version.
+- **Key rejected or expired**. Check your Cloudflare One connection and gateway access. If the key changed, replace it in **Settings → Models**. Access to the model list does not guarantee access to every model. Use the Calculator check to verify a vision request.
+- **Speech unavailable**. Use typed input while you check the Python version and the installed speech model under **Voice**.
+- **Updating**. The built-in updater follows upstream releases and can replace this fork. Leave automatic updates off for this build. To update, quit the app, run `git pull --ff-only` on this branch, rebuild with `make app-adhoc` and reopen it. An ad hoc rebuild can prompt for Mac permissions again.
+- **Going back**. Select another provider in Settings or quit and reopen your previous Freefall build. For another source installation, restore its saved `brain.json` or rebuild from its folder.
+
+This is a community fork of [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/tree/v0.3.0). It has no official university endorsement. The native gateway setup described here targets macOS. The upstream Windows and Linux previews have separate interfaces.

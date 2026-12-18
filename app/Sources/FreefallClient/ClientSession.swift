@@ -13,6 +13,8 @@ public struct SessionConfig {
     /// before anything else leaves the app. nil for any other brain: there
     /// the brain's own settings decide and this client can only be stricter.
     public var ownerToken: String?
+    /// For the TAMU preset, verify the app's choices before any capture starts.
+    public var gatewayProvider: String?
     public var targetApp: String?
     /// `screen` (default): stream the whole display. `app`: Private mode.
     public var captureMode: CaptureMode = .defaultMode
@@ -378,6 +380,14 @@ public final class ClientSession {
                 events.log("brain did not prove it is the one this app started; closing")
                 overlay?.model.showError("Another program answered as the brain")
                 events.disconnected(Self.unverifiedBrain)
+                close()
+                return false
+            }
+        }
+        if let expected = config.gatewayProvider {
+            guard expectedBrainProof != nil, c.provider == expected, c.voice_local == true,
+                  LocalSpeechModel.named(c.stt) != nil, c.decider == "local" else {
+                events.disconnected("The brain did not confirm the selected TAMU model, local safety checks and on-device speech. Check the installed TAMU build.")
                 close()
                 return false
             }

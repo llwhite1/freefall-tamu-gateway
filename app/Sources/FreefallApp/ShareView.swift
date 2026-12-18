@@ -48,6 +48,9 @@ struct ShareConsent: View {
             }
         }
         .onAppear { apps = SettingsView.appChoices(state.privateApp) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if state.usesTAMUGateway { apps = SettingsView.appChoices(state.privateApp) }
+        }
     }
 }
 
@@ -68,7 +71,7 @@ struct DisclosureView: View {
             Spacer(minLength: 0)
         }
         .padding(28)
-        .frame(width: 480, height: 250, alignment: .topLeading)
+        .frame(width: 480, height: state.usesTAMUGateway ? 360 : 250, alignment: .topLeading)
         .background(P.surface)
     }
 }

@@ -85,6 +85,7 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             mic.refresh()
             perms.refresh()
+            if state.usesTAMUGateway { apps = SettingsView.appChoices(state.privateApp) }
         }
     }
 
@@ -285,6 +286,7 @@ struct OnboardingView: View {
     var footerNote: String? {
         switch flow.step {
         case .permissions: return "\(grantedCount) of 3 allowed"
+        case .share where state.usesTAMUGateway && !primaryEnabled: return "Open an app and choose it above"
         case .practice where !flow.canFinish(facts): return "Agree to what is sent first"
         default: return nil
         }
@@ -503,9 +505,16 @@ struct OnboardingView: View {
             }
             HStack(spacing: 12) {
                 Text("Mode").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-                OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
-                                                    (.guide, "Guide: points, you click")],
-                           selection: $state.mode)
+                if state.usesTAMUGateway {
+                    OBSegments(label: "Mode", options: [(InputMode.dryRun, "Dry-run: plans only"),
+                                                        (.guide, "Guide: you click"),
+                                                        (.background, "Background: acts for you")],
+                               selection: $state.mode)
+                } else {
+                    OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
+                                                        (.guide, "Guide: points, you click")],
+                               selection: $state.mode)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 safetyRow(lead: HStack(spacing: 4) { OBKeycap(text: "esc", small: true); OBKeycap(text: "esc", small: true) },

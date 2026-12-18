@@ -137,9 +137,14 @@ async def sse_json(
     """POST `payload` and yield each SSE `data:` JSON object as it arrives.
     `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
     c = client(base_url or _origin(url))
-    async with c.stream("POST", url, headers=headers, json=payload) as resp:
+    # The gateway endpoint is fixed, even when a client would follow redirects.
+    gateway = model_spec.startswith("tamu:")
+    options = {"follow_redirects": False} if gateway else {}
+    async with c.stream("POST", url, headers=headers, json=payload, **options) as resp:
         if timing:
             timing.mark_headers()
+        if gateway and 300 <= resp.status_code < 400:
+            raise ProviderError(f"Refused redirect from {httpx.URL(url).host}", status=resp.status_code)
         if resp.status_code >= 400:
             body = await resp.aread()
             text = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}"

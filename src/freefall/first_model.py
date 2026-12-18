@@ -35,6 +35,8 @@ from functools import lru_cache
 from importlib import resources
 from typing import Callable
 
+from .config import TAMU_DEFAULT_MODEL
+
 CHATGPT_SPEC = "chatgpt:default"
 DEMO_SPEC = "fake:demo"
 LOCAL_DEFAULT = "qwen3-vl:4b-instruct"
@@ -47,6 +49,7 @@ STATIC_DEFAULTS = (
     ("anthropic", "claude-haiku-5-5"),
     ("gemini", "gemini-3.1-flash-lite"),
     ("deepseek", "deepseek-flash"),
+    ("tamu", TAMU_DEFAULT_MODEL),
 )
 
 # Ollama names that take images. Kept in step with ModelChoice.visionHints.

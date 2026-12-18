@@ -32,11 +32,13 @@ extension OnboardingView {
                      isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
             if state.voiceOn {
                 HStack(spacing: 12) {
-                    OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
-                               selection: Binding(get: { state.voiceEngine }, set: { e in
-                                   state.voiceEngine = e
-                                   state.voiceName = ""
-                               }))
+                    if !state.usesTAMUGateway {
+                        OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
+                                   selection: Binding(get: { state.voiceEngine }, set: { e in
+                                       state.voiceEngine = e
+                                       state.voiceName = ""
+                                   }))
+                    }
                     Button { state.playTestReply() } label: {
                         Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                     }
@@ -50,7 +52,7 @@ extension OnboardingView {
     }
 
     var voiceNote: String {
-        if state.voiceEngine == .system { return "Spoken on this Mac. Nothing leaves it." }
+        if state.speechSettings.engine == .system { return "Spoken on this Mac. Nothing leaves it." }
         return state.keyIsSaved("OPENAI_API_KEY")
             ? "Each reply's text goes to OpenAI." : "Needs an OpenAI key. Until then it speaks on this Mac."
     }
@@ -61,7 +63,10 @@ extension OnboardingView {
         VStack(alignment: .leading, spacing: 6) {
             Text("Speech to text").font(.system(.headline)).foregroundStyle(OB.ink)
                 .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
-            if !speech.available {
+            if state.usesTAMUGateway {
+                Text("TAMU Gateway uses on-device speech. Download Whisper Turbo or choose an installed model. You can also type requests.")
+                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            } else if !speech.available {
                 Text("On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up later in Settings > Voice.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             } else if speech.needsRuntime {
@@ -73,8 +78,10 @@ extension OnboardingView {
                     if i > 0 { Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14) }
                     speechRow(m)
                 }
-                Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
-                cloudRow
+                if !state.usesTAMUGateway {
+                    Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
+                    cloudRow
+                }
             }
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))
@@ -83,14 +90,19 @@ extension OnboardingView {
     }
 
     var speechNote: String {
-        state.speechModel.isEmpty
+        if state.usesTAMUGateway {
+            if !speech.available || speech.needsRuntime { return "Speech support is missing. Use typed requests until you install a build with local speech support." }
+            return "Live is off. Speech transcripts go to the gateway."
+        }
+        return state.speechModel.isEmpty
             ? "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
             : "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model."
     }
 
     func speechRow(_ m: LocalSpeechModel) -> some View {
         let s = speech.state(m.id)
-        let inUse = state.speechModel == m.id && s == .ready
+        let inUse = state.effectiveSpeechModel == m.id && s == .ready
+        let recommended = state.usesTAMUGateway ? m.id == TAMUGateway.speech : m.isDefault
         return HStack(spacing: 12) {
             Image(systemName: inUse ? "checkmark.circle.fill" : "waveform")
                 .font(.system(size: 15, weight: .semibold))
@@ -99,7 +111,7 @@ extension OnboardingView {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(m.name).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                    Text(m.isDefault ? "Recommended · \(m.size)" : m.size).font(.callout).foregroundStyle(OB.ink2)
+                    Text(recommended ? "Recommended · \(m.size)" : m.size).font(.callout).foregroundStyle(OB.ink2)
                 }
                 if case .downloading(let p) = s {
                     HStack(spacing: 8) {
@@ -109,7 +121,7 @@ extension OnboardingView {
                 } else if case .failed(let why) = s {
                     Text(why).font(.callout).foregroundStyle(OB.ink).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(m.note).font(.callout).foregroundStyle(OB.ink2).lineLimit(1)
+                    Text(state.usesTAMUGateway ? m.note.replacingOccurrences(of: "Recommended. ", with: "") : m.note).font(.callout).foregroundStyle(OB.ink2).lineLimit(1)
                 }
             }
             .accessibilityElement(children: .combine)

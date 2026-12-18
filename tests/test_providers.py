@@ -481,3 +481,53 @@ def test_anthropic_reports_invalid_text_delta_as_a_provider_error(mock, monkeypa
     with pytest.raises(ProviderError, match="invalid content block delta"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+@pytest.mark.parametrize("model", ["", "google/gemma-4-31B-it", "ornith-ai/Ornith-1.5-397B"])
+def test_tamu_stream(mock, monkeypatch, model):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"choices": [{"delta": {"content": "click 500 "}}]},
+                {"choices": [{"delta": {"content": "250\n"}}]},
+                {"choices": [], "usage": {"prompt_tokens": 33, "completion_tokens": 8}},
+            ]
+        )
+    )
+    cfg = cfg_with(monkeypatch, TAMU_API_KEY="tamu-fixture", OPENAI_API_KEY="unrelated")
+    cfg.reasoning_effort = "high"
+    p = get_provider(f"tamu:{model}", cfg)
+    assert "".join(collect(p)) == "click 500 250\n"
+    assert p.coordinate_space == "norm1000"
+    assert (p.timing.input_tokens, p.timing.output_tokens) == (33, 8)
+    (request,) = seen
+    assert str(request.url) == "https://gateway.api.tamu.ai/v1/chat/completions"
+    assert request.headers["authorization"] == "Bearer tamu-fixture"
+    body = json.loads(request.content)
+    assert body["model"] == (model or "google/gemma-4-31B-it")
+    assert body["stream"] is True and body["stream_options"]["include_usage"] is True
+    assert body["messages"][-1]["content"][0]["image_url"]["url"] == FRAME.data_url()
+    assert not {"think", "thinking", "reasoning_effort", "reasoning"}.intersection(body)
+
+
+@pytest.mark.parametrize("key", ["", "bad key", "bad\nkey"])
+def test_tamu_never_borrows_another_key(mock, monkeypatch, key):
+    seen = mock(lambda r: pytest.fail("request with a missing or malformed key"))
+    cfg = cfg_with(monkeypatch, TAMU_API_KEY=key, OPENAI_API_KEY="unrelated", OLLAMA_API_KEY="unrelated")
+    with pytest.raises(ProviderError, match="TAMU_API_KEY"):
+        collect(get_provider("tamu:", cfg))
+    assert not seen
+
+
+def test_tamu_refuses_redirects_including_the_frame_body(mock, monkeypatch):
+    seen = mock(lambda r: httpx.Response(307, headers={"Location": "https://other.invalid/redirect"}))
+    with pytest.raises(ProviderError, match="Refused redirect"):
+        collect(get_provider("tamu:", cfg_with(monkeypatch, TAMU_API_KEY="tamu-fixture")))
+    assert len(seen) == 1
+
+
+def test_tamu_redacts_echoed_key(mock, monkeypatch):
+    mock(lambda r: httpx.Response(401, json={"error": {"message": "bad key tamu-fixture"}}))
+    with pytest.raises(ProviderError, match="401") as exc:
+        collect(get_provider("tamu:", cfg_with(monkeypatch, TAMU_API_KEY="tamu-fixture")))
+    assert "tamu-fixture" not in str(exc.value)

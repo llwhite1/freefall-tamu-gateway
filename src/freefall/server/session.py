@@ -680,6 +680,11 @@ class Session:
                 fallback=True,
             )
         except SpeechOff:
+            if split_spec(self.cfg.provider)[0] == "tamu":
+                await self.audio_error(
+                    "Speech is off. See Settings > Voice.", "Pick an on-device model or type a request."
+                )
+                return
             # public #1220: a local planner sends no voice to a hosted service.
             await self.audio_error(
                 _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
@@ -1437,6 +1442,12 @@ class Session:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))
                 raise LiveStartError(str(exc)) from None
+        # TAMU has no Live adapter. A client must not start another service
+        # for the microphone and screen, even if push to talk is off.
+        if split_spec(cfg.provider)[0] == "tamu":
+            error = "Live mode is unavailable with the TAMU Gateway"
+            await self.emit("live.state", on=False, provider=spec, error=error)
+            raise LiveStartError(error)
         if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.

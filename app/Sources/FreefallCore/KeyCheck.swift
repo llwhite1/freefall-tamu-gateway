@@ -48,6 +48,7 @@ public enum KeyCheck {
     static func route(_ provider: String) -> Route? {
         let bearer: (String) -> [String: String] = { ["Authorization": "Bearer \($0)"] }
         switch provider {
+        case TAMUGateway.name: return Route(vendor: TAMUGateway.vendor, base: TAMUGateway.baseURL, path: "/models", headers: bearer)
         case "OpenAI": return Route(vendor: "openai", base: "https://api.openai.com/v1", path: "/models", headers: bearer)
         case "Anthropic":
             return Route(vendor: "anthropic", base: "https://api.anthropic.com/v1", path: "/models",
@@ -97,7 +98,8 @@ public enum KeyCheck {
         guard !k.isEmpty, let r = route(provider) else { return .none }
         let custom = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
-        let isCustom = !custom.isEmpty && custom != r.base
+        // The TAMU key must never follow a user-supplied endpoint override.
+        let isCustom = r.vendor != TAMUGateway.vendor && !custom.isEmpty && custom != r.base
         if isCustom && !brainAllows(baseURL: custom, allowCleartext: allowCleartext) { return .saveUnchecked }
         guard let url = URL(string: (isCustom ? custom : r.base) + r.path) else { return .saveUnchecked }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)

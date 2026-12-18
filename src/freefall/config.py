@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+TAMU_KEY_ENV = "TAMU_API_KEY"
+TAMU_BASE_URL = "https://gateway.api.tamu.ai/v1"
+TAMU_DEFAULT_MODEL = "google/gemma-4-31B-it"
+TAMU_MODELS = (TAMU_DEFAULT_MODEL, "ornith-ai/Ornith-1.5-397B")
+
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "openai": ["OPENAI_API_KEY"],
@@ -29,6 +34,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
+    "tamu": [TAMU_KEY_ENV],
     "vercel": ["AI_GATEWAY_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
     # Optional Bearer key for authenticated Ollama-compatible gateways (stock
@@ -49,6 +55,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
     "openrouter": "https://openrouter.ai/api/v1",
     "deepseek": "https://api.deepseek.com",
+    "tamu": TAMU_BASE_URL,
     "vercel": "https://ai-gateway.vercel.sh/v1",
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
@@ -307,23 +314,52 @@ class Config:
     # How the app's planner choice and the user's config met (`_app_provider`).
     provider_note: str = field(default="", repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        self.apply_tamu_profile()
+
+    def apply_tamu_profile(self) -> None:
+        """Use only the selected gateway model and on-device auxiliary jobs."""
+        vendor, model = split_spec(self.provider)
+        if vendor != "tamu":
+            return
+        from .audio.stt import voice_stays_local
+        from .safety.egress import OFFLINE_STT
+
+        self.provider = f"tamu:{tamu_model(model)}"
+        self.base_url("tamu")  # reject endpoint overrides before the app starts capturing
+        self.coordinate_space = "norm1000"
+        if self.pointer.strip().lower() not in ("", "none", "off"):
+            self.pointer = ""
+            self.kept_local.append("The TAMU Gateway disables the external pointer to avoid sharing frames with it")
+        if self.decider != "local":
+            self.decider = "local"
+            self.kept_local.append("The TAMU Gateway uses the offline 'local' safety checker")
+        if split_spec(self.stt)[0] not in OFFLINE_STT and not voice_stays_local(self):
+            self.stt = "whisper:turbo"
+            self.kept_local.append("The TAMU Gateway uses whisper:turbo on this computer for push to talk")
+
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
-        for name in self.key_envs.get(vendor, []):
-            value = os.environ.get(name)
-            if value:
-                return value
-        return None
+        name = self.api_key_source(vendor)
+        return os.environ.get(name) if name else None
 
     def api_key_source(self, vendor: str) -> str | None:
         """Name of the env var that supplies the key (never the value)."""
-        for name in self.key_envs.get(vendor, []):
+        # Check at point of use as well as in set_key_env: callers can
+        # supply a raw key_envs table or construct a Config directly.
+        names = self.key_envs.get(vendor, [])
+        if vendor == "tamu" and names and names != [TAMU_KEY_ENV]:
+            raise ConfigError("The TAMU Gateway requires TAMU_API_KEY")
+        for name in names:
+            _check_key_env(vendor, name)
             if os.environ.get(name):
                 return name
         return None
 
     def base_url(self, vendor: str) -> str:
         url = self.base_url_unchecked(vendor)
+        if vendor == "tamu" and url != TAMU_BASE_URL:
+            raise ConfigError(f"The TAMU Gateway endpoint is fixed at {TAMU_BASE_URL}")
         if url:
             check_base_url(vendor, url)
         return url
@@ -345,6 +381,7 @@ class Config:
     def set_key_env(self, vendor: str, env_name: str) -> None:
         from .redact import remember_env
 
+        _check_key_env(vendor, env_name)
         remember_env(env_name)  # its value is scrubbed from provider errors
         envs = self.key_envs.setdefault(vendor, [])
         if env_name in envs:
@@ -431,6 +468,12 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
                     cfg.set_key_env(vendor, env_name)
             else:
                 cfg.base_urls.update(value)
+        elif key == "key_envs":
+            # A raw table replaces the map instead of going through set_key_env.
+            for vendor, envs in _checked(key, cfg.key_envs, value).items():
+                for name in _checked(key, [], envs):
+                    _check_key_env(vendor, name)
+            cfg.key_envs = value
         elif key == "ollama":
             cfg.ollama.update(_checked_ollama(value))
         elif key in names:
@@ -466,6 +509,18 @@ def _coerce(current: Any, raw: str, env: str = "") -> Any:
 
 class ConfigError(ValueError):
     """A config file could not be opened or parsed."""
+
+
+def _check_key_env(vendor: str, name: str) -> None:
+    # Environment variable names are case-insensitive on Windows.
+    if (vendor == "tamu" and name != TAMU_KEY_ENV) or (vendor != "tamu" and name.upper() == TAMU_KEY_ENV):
+        raise ConfigError("TAMU_API_KEY is reserved for the TAMU Gateway and cannot be remapped")
+
+
+def tamu_model(model: str) -> str:
+    if model and model not in TAMU_MODELS:
+        raise ConfigError(f"Unknown TAMU Gateway model. Choose one of {', '.join(TAMU_MODELS)}")
+    return model or TAMU_DEFAULT_MODEL
 
 
 def _untrusted(data: dict[str, Any]) -> dict[str, Any]:
@@ -524,6 +579,13 @@ def _app_provider(cfg: Config, app: str, user_named: bool) -> None:
     On another service the app's choice stays: the app told the user which
     company gets the screen, and that company must not change behind it.
     Through OpenRouter or Vercel the service is the model's company."""
+    # The TAMU picker names an exact model, even when switching within
+    # the same gateway. A stale config pin must never undo that switch.
+    if split_spec(app)[0] == "tamu":
+        if user_named and cfg.provider != app:
+            cfg.provider_note = "Using the app's TAMU Gateway selection over the configured planner"
+        cfg.provider = app
+        return
     if user_named and _service(cfg.provider) == _service(app):
         if cfg.provider != app:
             cfg.provider_note = f"planner {cfg.provider} from your config file or environment, not the app's {app}"
@@ -584,6 +646,9 @@ def load_config(
             named.add(name)
     if overrides:
         named |= _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+    if app_provider and (overrides or {}).get("provider") and cfg.provider != app_provider:
+        if "tamu" in (split_spec(app_provider)[0], split_spec(cfg.provider)[0]):
+            raise ConfigError("Conflicting --app-provider and --provider for the TAMU Gateway")
     if app_provider and not (overrides or {}).get("provider"):
         _app_provider(cfg, app_provider, "provider" in named)
         named.add("provider")
@@ -617,6 +682,7 @@ def load_config(
     from .safety.egress import keep_local
 
     cfg.kept_local = keep_local(cfg)
+    cfg.apply_tamu_profile()
     return cfg
 
 
